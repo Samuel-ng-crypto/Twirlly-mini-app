@@ -1,0 +1,1264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>TwirllyCraft 3D — Voxel Sandbox</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100dvw;
+            height: 100dvh;
+            overflow: hidden;
+            background: #070d18;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            color: #ffffff;
+        }
+        #stage {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            width: 100dvw;
+            height: 100dvh;
+            transform: translate(-50%, -50%);
+            overflow: hidden;
+            background: #070d18;
+            transition: width 0.18s ease, height 0.18s ease, transform 0.18s ease;
+        }
+        #stage.force-landscape {
+            width: 100dvh;
+            height: 100dvw;
+            transform: translate(-50%, -50%) rotate(90deg);
+        }
+        #canvas-wrap {
+            position: absolute;
+            inset: 0;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #game-canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            touch-action: none;
+        }
+        .glass {
+            background: rgba(9, 16, 30, 0.82);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+        }
+        .scroll-panel {
+            overflow-y: auto;
+            overflow-x: hidden;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+        }
+        .no-touch {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .dock-btn {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            transition: transform 0.06s ease, filter 0.08s ease;
+        }
+        .dock-btn:active, .dock-btn.is-active {
+            transform: scale(0.92);
+            filter: brightness(1.22);
+        }
+        #joystick-base {
+            position: relative;
+            width: 108px;
+            height: 108px;
+            border-radius: 9999px;
+            background: radial-gradient(circle at center, rgba(15, 23, 42, 0.55), rgba(9, 16, 30, 0.9));
+            border: 2px solid rgba(255, 255, 255, 0.24);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        }
+        #joystick-thumb {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 46px;
+            height: 46px;
+            border-radius: 9999px;
+            transform: translate(-50%, -50%);
+            background: radial-gradient(circle at 35% 30%, #f8fafc, #94a3b8);
+            border: 2px solid rgba(255, 255, 255, 0.9);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+            pointer-events: none;
+            transition: transform 0.06s ease-out;
+        }
+        #joystick-thumb.is-dragging {
+            transition: none;
+            background: radial-gradient(circle at 35% 30%, #6ee7b7, #10b981);
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body>
+    <div id="stage">
+        <!-- 3D Canvas -->
+        <div id="canvas-wrap">
+            <canvas id="game-canvas"></canvas>
+        </div>
+
+        <!-- Fatal Error Banner (shown only if Three.js / WebGL fails) -->
+        <div id="error-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/95">
+            <div class="glass rounded-3xl p-6 max-w-md text-center space-y-3 border-rose-400/40">
+                <h2 class="text-lg font-black text-rose-300">3D Engine Unavailable</h2>
+                <p id="error-text" class="text-xs text-slate-300 leading-relaxed"></p>
+            </div>
+        </div>
+
+        <!-- Center Crosshair -->
+        <div id="crosshair" class="hidden fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 pointer-events-none">
+            <div class="w-5 h-5 relative flex items-center justify-center">
+                <span class="absolute w-5 h-[2px] bg-white/90 rounded-full shadow"></span>
+                <span class="absolute h-5 w-[2px] bg-white/90 rounded-full shadow"></span>
+            </div>
+        </div>
+
+        <!-- Top Horizontal HUD Bar -->
+        <header id="hud-top" class="hidden fixed top-2 left-2 right-2 z-20 flex items-center justify-between gap-1.5 pointer-events-none">
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pointer-events-auto">
+                <button id="hud-world-btn" class="dock-btn glass rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 shrink-0 text-[11px] font-mono font-bold text-emerald-300">
+                    <span>📁</span>
+                    <span id="hud-world">worlds/meadow_valley</span>
+                </button>
+                <div class="glass rounded-xl px-2.5 py-1.5 text-xs font-black text-amber-300 shrink-0">
+                    🪙 <span id="hud-coins">0</span>
+                </div>
+                <div class="glass rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-sky-300 shrink-0">
+                    ⛏ <span id="hud-mined">0</span>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 pointer-events-auto shrink-0">
+                <button id="hud-cam-btn" class="dock-btn glass px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold text-sky-200">🎥 3rd</button>
+                <button id="hud-avatar-btn" class="dock-btn glass px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold text-amber-300">🧑 Avatar</button>
+                <button id="hud-rotate-btn" class="dock-btn glass px-2 py-1.5 rounded-xl text-[11px] font-bold text-slate-200" title="Rotate 90°">↻ 90°</button>
+                <button id="hud-menu-btn" class="dock-btn bg-emerald-400 hover:bg-emerald-300 text-slate-950 px-3 py-1.5 rounded-xl text-[11px] font-black">Menu</button>
+            </div>
+        </header>
+
+        <!-- Bottom-Left: Multi-Touch Analog Joystick -->
+        <div id="dock-left" class="no-touch hidden fixed bottom-3 left-3 z-20 flex items-end pointer-events-auto">
+            <div id="joystick-zone" class="no-touch p-1 flex items-center justify-center">
+                <div id="joystick-base">
+                    <div id="joystick-thumb"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom-Center: Compact Single-Row Hotbar (8 blocks) -->
+        <div id="hud-hotbar" class="no-touch hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-20 glass rounded-2xl p-1 flex items-center gap-1 pointer-events-auto max-w-[42vw] overflow-x-auto no-scrollbar"></div>
+
+        <!-- Bottom-Right: Non-Overlapping Action Buttons -->
+        <div id="dock-right" class="no-touch hidden fixed bottom-3 right-3 z-20 glass rounded-2xl p-1.5 flex items-center gap-1.5 shadow-xl pointer-events-auto">
+            <button id="btn-break" class="dock-btn px-3.5 h-12 rounded-xl bg-rose-500 border border-rose-200/60 text-white text-xs font-black">BREAK</button>
+            <button id="btn-place" class="dock-btn px-3.5 h-12 rounded-xl bg-sky-500 border border-sky-200/60 text-slate-950 text-xs font-black">PLACE</button>
+            <button id="btn-jump" class="dock-btn px-3.5 h-12 rounded-xl bg-emerald-400 border border-emerald-100/70 text-slate-950 text-xs font-black">JUMP</button>
+        </div>
+
+        <!-- Toast Message -->
+        <div id="toast" class="fixed top-14 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200">
+            <div id="toast-msg" class="glass px-4 py-1.5 rounded-full text-xs font-extrabold text-emerald-300 border-emerald-400/40 shadow-xl whitespace-nowrap"></div>
+        </div>
+
+        <!-- Main Menu Overlay (Scrollable with Sticky Header & Footer) -->
+        <section id="menu-overlay" class="scroll-panel fixed inset-0 z-30 flex items-start sm:items-center justify-center p-3 bg-slate-950/75 backdrop-blur-sm">
+            <div class="w-full max-w-4xl glass rounded-3xl overflow-hidden shadow-2xl flex flex-col my-auto max-h-[92dvh]">
+                <!-- Sticky Header -->
+                <div class="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                    <div class="flex items-center gap-2.5">
+                        <div class="w-9 h-9 rounded-xl bg-emerald-400 text-slate-950 font-black flex items-center justify-center text-sm shadow">TC</div>
+                        <div>
+                            <h1 class="text-base sm:text-lg font-black tracking-tight leading-none">TwirllyCraft 3D</h1>
+                            <p class="text-[11px] text-slate-300 mt-0.5">Clean Voxel Sandbox • Multi-Touch &amp; Desktop</p>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 text-xs font-extrabold">
+                        <span class="px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300">🪙 <span id="menu-coins">0</span></span>
+                        <span class="px-2.5 py-1 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-300">⛏ <span id="menu-mined">0</span></span>
+                        <button id="menu-rotate-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-white/15 text-slate-100 font-bold">↻ 90°</button>
+                        <button id="menu-avatar-btn" class="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-black">🧑 Avatar</button>
+                    </div>
+                </div>
+
+                <!-- Scrollable World Picker & Backup Tools -->
+                <div class="scroll-panel p-3.5 space-y-3 flex-1 min-h-0">
+                    <div id="world-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+
+                    <div class="glass rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                            <div class="font-black text-slate-100">Save &amp; GitHub Backup</div>
+                            <div class="text-[11px] text-slate-300">Coins, mined count, worlds, and avatar auto-save locally.</div>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <button id="export-json-btn" class="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold">Export JSON</button>
+                            <label class="px-3 py-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 font-bold cursor-pointer">
+                                Import JSON
+                                <input id="import-json-input" type="file" accept=".json" class="hidden" />
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="glass rounded-2xl px-3 py-2 text-[11px] text-slate-300">
+                        <strong>Touch:</strong> Left joystick to move • Drag right canvas to look • Tap BREAK / PLACE / JUMP simultaneously.<br />
+                        <strong>Desktop:</strong> WASD move • Space jump • Drag mouse to look • Left Click or B break • Right Click or P place • Keys 1–8 hotbar.
+                    </div>
+                </div>
+
+                <!-- Sticky Play Footer -->
+                <div class="px-4 py-2.5 border-t border-white/10 bg-slate-950/80 flex items-center justify-between gap-2 shrink-0">
+                    <span class="text-[11px] text-slate-400 font-mono truncate" id="menu-selected-world">worlds/meadow_valley</span>
+                    <button id="play-btn" class="px-8 py-2.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-sm font-black uppercase tracking-wider shadow-lg">
+                        ▶ PLAY
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Avatar Customizer Modal -->
+        <section id="avatar-modal" class="scroll-panel hidden fixed inset-0 z-40 flex items-start sm:items-center justify-center p-3 bg-slate-950/80 backdrop-blur-md">
+            <div class="w-full max-w-2xl glass rounded-3xl overflow-hidden shadow-2xl flex flex-col my-auto max-h-[90dvh]">
+                <div class="px-5 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
+                    <div class="flex items-center gap-3">
+                        <h2 class="text-base font-black">Avatar Customizer</h2>
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-black bg-amber-500/20 text-amber-300 border border-amber-400/40">🪙 <span id="avatar-coins">0</span></span>
+                    </div>
+                    <button id="close-avatar-btn" class="px-3.5 py-1.5 rounded-xl bg-emerald-400 text-slate-950 text-xs font-black">Done</button>
+                </div>
+                <div id="avatar-body" class="scroll-panel p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs flex-1 min-h-0"></div>
+            </div>
+        </section>
+    </div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            /* ------------------------------------------------------------------
+             * 1. Verify Three.js & WebGL before initializing
+             * ------------------------------------------------------------------ */
+            function showFatalError(message) {
+                const el = document.getElementById('error-overlay');
+                const txt = document.getElementById('error-text');
+                if (txt) txt.textContent = message;
+                if (el) el.classList.remove('hidden');
+            }
+
+            if (!window.THREE) {
+                showFatalError('Three.js failed to load from the CDN. Please check your internet connection and reload.');
+                return;
+            }
+
+            /* ------------------------------------------------------------------
+             * 2. Game Data: Worlds, Hotbar Blocks, Avatar Options
+             * ------------------------------------------------------------------ */
+            const WORLDS = [
+                {
+                    id: 'meadow_valley',
+                    name: 'Meadow Valley',
+                    folder: 'worlds/meadow_valley',
+                    coinCost: 0,
+                    minedReq: 0,
+                    sky: 0x7dd3fc,
+                    fog: 0x7dd3fc,
+                    surface: 'grass',
+                    sub: 'dirt',
+                    amp: 2.6,
+                    hasWater: true,
+                    hasTrees: true
+                },
+                {
+                    id: 'desert_oasis',
+                    name: 'Desert Oasis',
+                    folder: 'worlds/desert_oasis',
+                    coinCost: 60,
+                    minedReq: 10,
+                    sky: 0xfde68a,
+                    fog: 0xf5d0a9,
+                    surface: 'sand',
+                    sub: 'sand',
+                    amp: 2.2,
+                    hasWater: true,
+                    hasTrees: false
+                },
+                {
+                    id: 'frost_peaks',
+                    name: 'Frost Peaks',
+                    folder: 'worlds/frost_peaks',
+                    coinCost: 120,
+                    minedReq: 25,
+                    sky: 0xcbd5e1,
+                    fog: 0x94a3b8,
+                    surface: 'snow',
+                    sub: 'stone',
+                    amp: 4.5,
+                    hasWater: false,
+                    hasTrees: false
+                },
+                {
+                    id: 'floating_islands',
+                    name: 'Floating Islands',
+                    folder: 'worlds/floating_islands',
+                    coinCost: 200,
+                    minedReq: 40,
+                    sky: 0x38bdf8,
+                    fog: 0x7dd3fc,
+                    surface: 'grass',
+                    sub: 'planks',
+                    amp: 3.4,
+                    hasWater: false,
+                    hasTrees: true
+                }
+            ];
+
+            const HOTBAR_BLOCKS = [
+                { id: 'grass', label: 'Grass', swatch: '#4ade80' },
+                { id: 'dirt', label: 'Dirt', swatch: '#92400e' },
+                { id: 'stone', label: 'Stone', swatch: '#64748b' },
+                { id: 'planks', label: 'Planks', swatch: '#d97706' },
+                { id: 'brick', label: 'Brick', swatch: '#b91c1c' },
+                { id: 'sand', label: 'Sand', swatch: '#facc15' },
+                { id: 'snow', label: 'Snow', swatch: '#f1f5f9' },
+                { id: 'glass', label: 'Glass', swatch: '#bae6fd' }
+            ];
+
+            const AVATAR_OPTIONS = {
+                skin: [
+                    { id: 'peach', label: 'Peach', color: 0xf1c27d, cost: 0 },
+                    { id: 'tan', label: 'Tan', color: 0xc68642, cost: 25 },
+                    { id: 'cocoa', label: 'Cocoa', color: 0x5c3824, cost: 25 },
+                    { id: 'aqua', label: 'Aqua', color: 0x38bdf8, cost: 70 }
+                ],
+                shirt: [
+                    { id: 'cobalt', label: 'Cobalt', color: 0x2563eb, cost: 0 },
+                    { id: 'emerald', label: 'Emerald', color: 0x10b981, cost: 40 },
+                    { id: 'crimson', label: 'Crimson', color: 0xe11d48, cost: 60 },
+                    { id: 'amber', label: 'Amber', color: 0xf59e0b, cost: 90 }
+                ],
+                pants: [
+                    { id: 'slate', label: 'Slate', color: 0x1e293b, cost: 0 },
+                    { id: 'denim', label: 'Denim', color: 0x1d4ed8, cost: 35 },
+                    { id: 'olive', label: 'Olive', color: 0x3f6212, cost: 55 }
+                ],
+                hat: [
+                    { id: 'none', label: 'None', color: null, cost: 0 },
+                    { id: 'cap', label: 'Cap', color: 0xef4444, cost: 45 },
+                    { id: 'crown', label: 'Crown', color: 0xfacc15, cost: 120 }
+                ]
+            };
+
+            /* ------------------------------------------------------------------
+             * 3. Save / Load & Twirlly postMessage Bridge
+             * ------------------------------------------------------------------ */
+            const SAVE_KEY = 'twirlly_craft_3d_clean_v1';
+
+            function createDefaultSave() {
+                return {
+                    coins: 40,
+                    blocksMined: 0,
+                    currentWorld: 'meadow_valley',
+                    unlockedWorlds: ['meadow_valley'],
+                    avatar: {
+                        skin: 'peach',
+                        shirt: 'cobalt',
+                        pants: 'slate',
+                        hat: 'none',
+                        owned: ['peach', 'cobalt', 'slate', 'none']
+                    },
+                    edits: {}
+                };
+            }
+
+            function loadSave() {
+                try {
+                    const raw = localStorage.getItem(SAVE_KEY);
+                    if (!raw) return createDefaultSave();
+                    const parsed = JSON.parse(raw);
+                    const def = createDefaultSave();
+                    return {
+                        coins: typeof parsed.coins === 'number' ? parsed.coins : def.coins,
+                        blocksMined: typeof parsed.blocksMined === 'number' ? parsed.blocksMined : 0,
+                        currentWorld: WORLDS.some((w) => w.id === parsed.currentWorld) ? parsed.currentWorld : def.currentWorld,
+                        unlockedWorlds: Array.isArray(parsed.unlockedWorlds) ? parsed.unlockedWorlds : def.unlockedWorlds,
+                        avatar: {
+                            skin: parsed.avatar?.skin || def.avatar.skin,
+                            shirt: parsed.avatar?.shirt || def.avatar.shirt,
+                            pants: parsed.avatar?.pants || def.avatar.pants,
+                            hat: parsed.avatar?.hat || def.avatar.hat,
+                            owned: Array.isArray(parsed.avatar?.owned) ? parsed.avatar.owned : def.avatar.owned
+                        },
+                        edits: parsed.edits && typeof parsed.edits === 'object' ? parsed.edits : {}
+                    };
+                } catch (_) {
+                    return createDefaultSave();
+                }
+            }
+
+            let save = loadSave();
+
+            function postTwirlly(type, extra) {
+                try {
+                    if (window.parent && window.parent !== window) {
+                        window.parent.postMessage(Object.assign({ type: type }, extra), '*');
+                    }
+                } catch (_) {}
+            }
+
+            function persistSave(toastMsg) {
+                try {
+                    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+                } catch (_) {}
+                const w = getWorld(save.currentWorld);
+                postTwirlly('TWIRLLY_CRAFT_SAVE', {
+                    coins: save.coins,
+                    blocksMined: save.blocksMined,
+                    world: w.folder,
+                    avatar: save.avatar
+                });
+                if (toastMsg) showToast(toastMsg);
+            }
+
+            function getWorld(id) {
+                return WORLDS.find((w) => w.id === id) || WORLDS[0];
+            }
+
+            function showToast(msg) {
+                const el = document.getElementById('toast');
+                const txt = document.getElementById('toast-msg');
+                if (!el || !txt) return;
+                txt.textContent = msg;
+                el.classList.remove('opacity-0');
+                el.classList.add('opacity-100');
+                clearTimeout(showToast._timer);
+                showToast._timer = setTimeout(() => {
+                    el.classList.remove('opacity-100');
+                    el.classList.add('opacity-0');
+                }, 1700);
+            }
+
+            /* ------------------------------------------------------------------
+             * 4. Three.js Renderer, Scene, Camera & Lighting
+             * ------------------------------------------------------------------ */
+            const canvas = document.getElementById('game-canvas');
+            let renderer;
+            try {
+                renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: 'high-performance' });
+            } catch (err) {
+                showFatalError('WebGL is not supported on this device or WebView.');
+                return;
+            }
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.1, 160);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+            scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x334155, 0.55));
+            const sun = new THREE.DirectionalLight(0xfffbeb, 0.85);
+            sun.position.set(22, 42, 18);
+            scene.add(sun);
+
+            /* ------------------------------------------------------------------
+             * 5. Procedural 16x16 Pixel-Art Textures (NearestFilter)
+             * ------------------------------------------------------------------ */
+            function makePixelTexture(base, accent, style) {
+                const c = document.createElement('canvas');
+                c.width = 16;
+                c.height = 16;
+                const ctx = c.getContext('2d');
+                ctx.fillStyle = base;
+                ctx.fillRect(0, 0, 16, 16);
+
+                for (let y = 0; y < 16; y++) {
+                    for (let x = 0; x < 16; x++) {
+                        const n = ((x * 73856093) ^ (y * 19349663)) & 15;
+                        if (style === 'grass_side' && y < 4) {
+                            ctx.fillStyle = n > 9 ? '#86efac' : '#22c55e';
+                            ctx.fillRect(x, y, 1, 1);
+                        } else if (style === 'planks' && (y % 4 === 0 || (x + Math.floor(y / 4) * 5) % 8 === 0)) {
+                            ctx.fillStyle = accent;
+                            ctx.fillRect(x, y, 1, 1);
+                        } else if (style === 'brick' && (y % 4 === 0 || (x + Math.floor(y / 4) * 4) % 8 === 0)) {
+                            ctx.fillStyle = '#e5e7eb';
+                            ctx.fillRect(x, y, 1, 1);
+                        } else if (style === 'glass' && (x === 0 || y === 0 || x === 15 || y === 15)) {
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillRect(x, y, 1, 1);
+                        } else if (n > 12) {
+                            ctx.fillStyle = accent;
+                            ctx.fillRect(x, y, 1, 1);
+                        }
+                    }
+                }
+
+                const tex = new THREE.CanvasTexture(c);
+                tex.magFilter = THREE.NearestFilter;
+                tex.minFilter = THREE.NearestFilter;
+                return tex;
+            }
+
+            const BLOCK_MATERIALS = {
+                grass: new THREE.MeshLambertMaterial({ map: makePixelTexture('#8b5a2b', '#6b4226', 'grass_side') }),
+                dirt: new THREE.MeshLambertMaterial({ map: makePixelTexture('#92400e', '#78350f', 'noise') }),
+                stone: new THREE.MeshLambertMaterial({ map: makePixelTexture('#64748b', '#475569', 'noise') }),
+                sand: new THREE.MeshLambertMaterial({ map: makePixelTexture('#facc15', '#eab308', 'noise') }),
+                snow: new THREE.MeshLambertMaterial({ map: makePixelTexture('#f1f5f9', '#cbd5e1', 'noise') }),
+                planks: new THREE.MeshLambertMaterial({ map: makePixelTexture('#d97706', '#92400e', 'planks') }),
+                leaves: new THREE.MeshLambertMaterial({ map: makePixelTexture('#16a34a', '#15803d', 'noise') }),
+                log: new THREE.MeshLambertMaterial({ map: makePixelTexture('#78350f', '#451a03', 'planks') }),
+                brick: new THREE.MeshLambertMaterial({ map: makePixelTexture('#b91c1c', '#7f1d1d', 'brick') }),
+                water: new THREE.MeshLambertMaterial({ map: makePixelTexture('#38bdf8', '#0284c7', 'noise'), transparent: true, opacity: 0.65 }),
+                glass: new THREE.MeshLambertMaterial({ map: makePixelTexture('#bae6fd', '#e0f2fe', 'glass'), transparent: true, opacity: 0.55 })
+            };
+
+            /* ------------------------------------------------------------------
+             * 6. Articulated 3D Character Rig
+             * ------------------------------------------------------------------ */
+            const playerRig = new THREE.Group();
+            const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.56), new THREE.MeshLambertMaterial({ color: 0xf1c27d }));
+            headMesh.position.set(0, 1.56, 0);
+            playerRig.add(headMesh);
+
+            const capMesh = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.16, 0.66), new THREE.MeshLambertMaterial({ color: 0xef4444 }));
+            capMesh.position.set(0, 1.84, 0.04);
+            capMesh.visible = false;
+            playerRig.add(capMesh);
+
+            const crownMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.46), new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
+            crownMesh.position.set(0, 1.92, 0);
+            crownMesh.visible = false;
+            playerRig.add(crownMesh);
+
+            const torsoMesh = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.34), new THREE.MeshLambertMaterial({ color: 0x2563eb }));
+            torsoMesh.position.set(0, 0.92, 0);
+            playerRig.add(torsoMesh);
+
+            const armL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.66, 0.24), new THREE.MeshLambertMaterial({ color: 0x2563eb }));
+            armL.position.set(-0.44, 0.94, 0);
+            const armR = armL.clone();
+            armR.position.set(0.44, 0.94, 0);
+            playerRig.add(armL, armR);
+
+            const legL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.62, 0.26), new THREE.MeshLambertMaterial({ color: 0x1e293b }));
+            legL.position.set(-0.16, 0.31, 0);
+            const legR = legL.clone();
+            legR.position.set(0.16, 0.31, 0);
+            playerRig.add(legL, legR);
+            scene.add(playerRig);
+
+            function applyAvatarToRig() {
+                const skin = AVATAR_OPTIONS.skin.find((x) => x.id === save.avatar.skin) || AVATAR_OPTIONS.skin[0];
+                const shirt = AVATAR_OPTIONS.shirt.find((x) => x.id === save.avatar.shirt) || AVATAR_OPTIONS.shirt[0];
+                const pants = AVATAR_OPTIONS.pants.find((x) => x.id === save.avatar.pants) || AVATAR_OPTIONS.pants[0];
+                const hat = AVATAR_OPTIONS.hat.find((x) => x.id === save.avatar.hat) || AVATAR_OPTIONS.hat[0];
+
+                headMesh.material.color.setHex(skin.color);
+                torsoMesh.material.color.setHex(shirt.color);
+                armL.material.color.setHex(shirt.color);
+                armR.material.color.setHex(shirt.color);
+                legL.material.color.setHex(pants.color);
+                legR.material.color.setHex(pants.color);
+                capMesh.visible = hat.id === 'cap';
+                crownMesh.visible = hat.id === 'crown';
+            }
+
+            /* ------------------------------------------------------------------
+             * 7. Instanced Voxel World Builder
+             * ------------------------------------------------------------------ */
+            const WORLD_RADIUS = 13; // 26x26 columns for smooth mobile FPS
+            const voxelMap = new Map();
+            const instancedGroup = new THREE.Group();
+            const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+            scene.add(instancedGroup);
+
+            function keyOf(x, y, z) {
+                return x + ',' + y + ',' + z;
+            }
+
+            function terrainHeight(x, z, w) {
+                const wave = Math.sin(x * 0.25) * Math.cos(z * 0.25) + 0.45 * Math.sin((x + z) * 0.16);
+                const base = w.id === 'floating_islands' ? 7 : 4;
+                return Math.max(1, Math.round(base + wave * w.amp));
+            }
+
+            function buildWorld(worldId) {
+                const w = getWorld(worldId);
+                save.currentWorld = w.id;
+                scene.background = new THREE.Color(w.sky);
+                scene.fog = new THREE.FogExp2(w.fog, 0.022);
+
+                voxelMap.clear();
+                for (let x = -WORLD_RADIUS; x < WORLD_RADIUS; x++) {
+                    for (let z = -WORLD_RADIUS; z < WORLD_RADIUS; z++) {
+                        if (w.id === 'floating_islands' && Math.hypot(x, z) > WORLD_RADIUS - 1.5 && ((x * 3 + z * 5) & 3) === 0) {
+                            continue;
+                        }
+                        const h = terrainHeight(x, z, w);
+                        const minY = w.id === 'floating_islands' ? Math.max(4, h - 2) : 0;
+                        for (let y = minY; y <= h; y++) {
+                            let type = w.sub;
+                            if (y === h) type = w.surface;
+                            else if (y < h - 1 && w.id !== 'floating_islands') type = 'stone';
+                            voxelMap.set(keyOf(x, y, z), type);
+                        }
+                        if (w.hasWater && h < 3) {
+                            for (let y = h + 1; y <= 3; y++) {
+                                voxelMap.set(keyOf(x, y, z), 'water');
+                            }
+                        }
+                        if (w.hasTrees && h >= 4 && Math.hypot(x, z) > 4) {
+                            const hash = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+                            if (hash > 0.965) {
+                                for (let ty = 1; ty <= 3; ty++) {
+                                    voxelMap.set(keyOf(x, h + ty, z), 'log');
+                                }
+                                for (let lx = -1; lx <= 1; lx++) {
+                                    for (let lz = -1; lz <= 1; lz++) {
+                                        voxelMap.set(keyOf(x + lx, h + 4, z + lz), 'leaves');
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Apply saved edits
+                const worldEdits = save.edits[w.id];
+                if (worldEdits) {
+                    Object.keys(worldEdits).forEach((k) => {
+                        if (worldEdits[k] === null) voxelMap.delete(k);
+                        else voxelMap.set(k, worldEdits[k]);
+                    });
+                }
+
+                rebuildInstances();
+                const spawnY = terrainHeight(0, 0, w) + 2;
+                player.pos.set(0, spawnY, 0);
+                player.vel.set(0, 0, 0);
+                updateHUD();
+                postTwirlly('TWIRLLY_CRAFT_WORLD', { world: w.folder });
+            }
+
+            function rebuildInstances() {
+                while (instancedGroup.children.length > 0) {
+                    instancedGroup.remove(instancedGroup.children[0]);
+                }
+                const buckets = {};
+                voxelMap.forEach((type, k) => {
+                    if (!BLOCK_MATERIALS[type]) return;
+                    if (!buckets[type]) buckets[type] = [];
+                    const parts = k.split(',');
+                    buckets[type].push([Number(parts[0]), Number(parts[1]), Number(parts[2])]);
+                });
+
+                const dummy = new THREE.Object3D();
+                Object.keys(buckets).forEach((type) => {
+                    const list = buckets[type];
+                    if (!list.length) return;
+                    const mesh = new THREE.InstancedMesh(unitBoxGeo, BLOCK_MATERIALS[type], list.length);
+                    for (let i = 0; i < list.length; i++) {
+                        dummy.position.set(list[i][0], list[i][1], list[i][2]);
+                        dummy.updateMatrix();
+                        mesh.setMatrixAt(i, dummy.matrix);
+                    }
+                    mesh.instanceMatrix.needsUpdate = true;
+                    instancedGroup.add(mesh);
+                });
+            }
+
+            /* ------------------------------------------------------------------
+             * 8. Player Physics, Raycast, Break & Place
+             * ------------------------------------------------------------------ */
+            const player = {
+                pos: new THREE.Vector3(0, 8, 0),
+                vel: new THREE.Vector3(0, 0, 0),
+                yaw: 0,
+                pitch: 0.18,
+                onGround: false
+            };
+
+            let isPlaying = false;
+            let isThirdPerson = true;
+            let selectedSlot = 0;
+            let swingTimer = 0;
+
+            const keys = {};
+            const inputState = { moveX: 0, moveY: 0, jump: false };
+            const pointers = { joystickId: null, joyOx: 0, joyOy: 0, lookId: null, lookX: 0, lookY: 0 };
+
+            function hasSolidBlock(x, y, z) {
+                const t = voxelMap.get(keyOf(Math.round(x), Math.round(y), Math.round(z)));
+                return Boolean(t && t !== 'water');
+            }
+
+            function isStageRotated() {
+                return document.getElementById('stage').classList.contains('force-landscape');
+            }
+
+            function toStageDelta(dx, dy) {
+                return isStageRotated() ? { x: dy, y: -dx } : { x: dx, y: dy };
+            }
+
+            function raycastVoxel() {
+                const origin = new THREE.Vector3(player.pos.x, player.pos.y + 1.45, player.pos.z);
+                const dir = new THREE.Vector3(
+                    -Math.sin(player.yaw) * Math.cos(player.pitch),
+                    Math.sin(player.pitch),
+                    -Math.cos(player.yaw) * Math.cos(player.pitch)
+                ).normalize();
+
+                let prev = null;
+                for (let t = 0.5; t <= 6.5; t += 0.16) {
+                    const px = origin.x + dir.x * t;
+                    const py = origin.y + dir.y * t;
+                    const pz = origin.z + dir.z * t;
+                    const gx = Math.round(px);
+                    const gy = Math.round(py);
+                    const gz = Math.round(pz);
+                    const type = voxelMap.get(keyOf(gx, gy, gz));
+                    if (type && type !== 'water') {
+                        return { hit: [gx, gy, gz], prev: prev };
+                    }
+                    prev = [gx, gy, gz];
+                }
+                return null;
+            }
+
+            function checkWorldUnlocks() {
+                let changed = false;
+                WORLDS.forEach((w) => {
+                    if (save.unlockedWorlds.indexOf(w.id) === -1) {
+                        if (save.coins >= w.coinCost || save.blocksMined >= w.minedReq) {
+                            save.unlockedWorlds.push(w.id);
+                            changed = true;
+                            showToast('Unlocked ' + w.folder + '!');
+                        }
+                    }
+                });
+                if (changed) renderWorldCards();
+            }
+
+            function breakBlock() {
+                const res = raycastVoxel();
+                if (!res) return;
+                const k = keyOf(res.hit[0], res.hit[1], res.hit[2]);
+                voxelMap.delete(k);
+                if (!save.edits[save.currentWorld]) save.edits[save.currentWorld] = {};
+                save.edits[save.currentWorld][k] = null;
+                save.coins += 5;
+                save.blocksMined += 1;
+                swingTimer = 0.22;
+                checkWorldUnlocks();
+                persistSave();
+                rebuildInstances();
+                updateHUD();
+            }
+
+            function placeBlock() {
+                const res = raycastVoxel();
+                if (!res || !res.prev) return;
+                const px = res.prev[0];
+                const py = res.prev[1];
+                const pz = res.prev[2];
+                if (Math.hypot(px - player.pos.x, py - (player.pos.y + 0.8), pz - player.pos.z) < 0.85) return;
+                const blockId = HOTBAR_BLOCKS[selectedSlot].id;
+                const k = keyOf(px, py, pz);
+                voxelMap.set(k, blockId);
+                if (!save.edits[save.currentWorld]) save.edits[save.currentWorld] = {};
+                save.edits[save.currentWorld][k] = blockId;
+                save.coins += 2;
+                swingTimer = 0.22;
+                persistSave();
+                rebuildInstances();
+                updateHUD();
+            }
+
+            function updatePlayer(dt) {
+                let fwd = 0;
+                let right = 0;
+                if (keys.KeyW || keys.ArrowUp) fwd += 1;
+                if (keys.KeyS || keys.ArrowDown) fwd -= 1;
+                if (keys.KeyD || keys.ArrowRight) right += 1;
+                if (keys.KeyA || keys.ArrowLeft) right -= 1;
+
+                if (Math.abs(inputState.moveX) > 0.01 || Math.abs(inputState.moveY) > 0.01) {
+                    right += inputState.moveX;
+                    fwd -= inputState.moveY;
+                }
+
+                const speed = 5.4;
+                const fx = -Math.sin(player.yaw);
+                const fz = -Math.cos(player.yaw);
+                const rx = Math.cos(player.yaw);
+                const rz = -Math.sin(player.yaw);
+
+                let wx = fx * fwd + rx * right;
+                let wz = fz * fwd + rz * right;
+                const wLen = Math.hypot(wx, wz);
+                if (wLen > 1) {
+                    wx /= wLen;
+                    wz /= wLen;
+                }
+
+                player.vel.x = wx * speed;
+                player.vel.z = wz * speed;
+
+                if ((keys.Space || inputState.jump) && player.onGround) {
+                    player.vel.y = 8.4;
+                    player.onGround = false;
+                }
+                player.vel.y -= 21 * dt;
+
+                // Axis-separated collision
+                player.pos.x += player.vel.x * dt;
+                if (hasSolidBlock(player.pos.x, player.pos.y + 0.5, player.pos.z)) {
+                    player.pos.x -= player.vel.x * dt;
+                }
+                player.pos.z += player.vel.z * dt;
+                if (hasSolidBlock(player.pos.x, player.pos.y + 0.5, player.pos.z)) {
+                    player.pos.z -= player.vel.z * dt;
+                }
+
+                player.pos.y += player.vel.y * dt;
+                player.onGround = false;
+                if (hasSolidBlock(player.pos.x, player.pos.y, player.pos.z) && player.vel.y <= 0) {
+                    player.pos.y = Math.round(player.pos.y) + 0.5;
+                    player.vel.y = 0;
+                    player.onGround = true;
+                }
+                if (player.pos.y < -10) {
+                    const w = getWorld(save.currentWorld);
+                    player.pos.set(0, terrainHeight(0, 0, w) + 3, 0);
+                    player.vel.set(0, 0, 0);
+                }
+
+                // Animate character rig
+                playerRig.position.copy(player.pos);
+                playerRig.rotation.y = player.yaw;
+                const moving = wLen > 0.1;
+                const t = performance.now() * 0.01;
+                legL.rotation.x = moving ? Math.sin(t) * 0.7 : 0;
+                legR.rotation.x = moving ? -Math.sin(t) * 0.7 : 0;
+                armL.rotation.x = moving ? -Math.sin(t) * 0.6 : 0;
+                swingTimer = Math.max(0, swingTimer - dt);
+                armR.rotation.x = swingTimer > 0 ? -1.4 : (moving ? Math.sin(t) * 0.6 : 0);
+                playerRig.visible = isThirdPerson;
+
+                // Camera 3rd / 1st person
+                if (isThirdPerson) {
+                    const dist = 4.5;
+                    const cx = player.pos.x + Math.sin(player.yaw) * Math.cos(player.pitch) * dist;
+                    const cy = player.pos.y + 1.7 + Math.sin(player.pitch) * dist;
+                    const cz = player.pos.z + Math.cos(player.yaw) * Math.cos(player.pitch) * dist;
+                    camera.position.set(cx, cy, cz);
+                    camera.lookAt(player.pos.x, player.pos.y + 1.35, player.pos.z);
+                } else {
+                    camera.position.set(player.pos.x, player.pos.y + 1.55, player.pos.z);
+                    camera.lookAt(
+                        player.pos.x - Math.sin(player.yaw) * Math.cos(player.pitch) * 5,
+                        player.pos.y + 1.55 + Math.sin(player.pitch) * 5,
+                        player.pos.z - Math.cos(player.yaw) * Math.cos(player.pitch) * 5
+                    );
+                }
+            }
+
+            /* ------------------------------------------------------------------
+             * 9. UI Rendering
+             * ------------------------------------------------------------------ */
+            function updateHUD() {
+                const w = getWorld(save.currentWorld);
+                document.getElementById('hud-world').textContent = w.folder;
+                document.getElementById('hud-coins').textContent = save.coins;
+                document.getElementById('hud-mined').textContent = save.blocksMined;
+                document.getElementById('menu-coins').textContent = save.coins;
+                document.getElementById('menu-mined').textContent = save.blocksMined;
+                document.getElementById('menu-selected-world').textContent = w.folder;
+            }
+
+            function renderHotbar() {
+                const bar = document.getElementById('hud-hotbar');
+                bar.innerHTML = '';
+                HOTBAR_BLOCKS.forEach((b, i) => {
+                    const btn = document.createElement('button');
+                    const active = i === selectedSlot;
+                    btn.className = 'dock-btn w-9 h-9 rounded-xl border flex flex-col items-center justify-center shrink-0 text-[9px] font-black ' +
+                        (active ? 'border-emerald-300 bg-white/25 scale-105' : 'border-white/15 bg-slate-900/85');
+                    btn.innerHTML = '<span class="w-4 h-4 rounded-sm border border-black/30" style="background:' + b.swatch + '"></span>' +
+                        '<span class="leading-none mt-0.5">' + (i + 1) + '</span>';
+                    btn.addEventListener('pointerdown', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        selectedSlot = i;
+                        renderHotbar();
+                    });
+                    bar.appendChild(btn);
+                });
+            }
+
+            function renderWorldCards() {
+                const grid = document.getElementById('world-grid');
+                grid.innerHTML = '';
+                WORLDS.forEach((w) => {
+                    const unlocked = save.unlockedWorlds.indexOf(w.id) !== -1;
+                    const active = save.currentWorld === w.id;
+                    const btn = document.createElement('button');
+                    btn.className = 'text-left p-3 rounded-2xl border-2 transition ' +
+                        (active ? 'border-emerald-400 bg-slate-800/95' : unlocked ? 'border-white/15 bg-slate-900/80 hover:border-sky-400' : 'border-white/10 bg-slate-950/80 opacity-85');
+                    btn.innerHTML =
+                        '<div class="flex items-center justify-between gap-1 mb-1">' +
+                            '<span class="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-950 text-emerald-300">📁 ' + w.folder + '</span>' +
+                            '<span class="text-xs">' + (unlocked ? '✅' : '🔒') + '</span>' +
+                        '</div>' +
+                        '<div class="text-sm font-black">' + w.name + '</div>' +
+                        '<div class="text-[11px] text-slate-300 mt-0.5">' +
+                            (unlocked ? 'Ready to play' : '🪙 ' + w.coinCost + ' or ⛏ ' + w.minedReq + ' mined') +
+                        '</div>';
+                    btn.addEventListener('click', () => {
+                        if (!unlocked) {
+                            if (save.coins >= w.coinCost) {
+                                save.coins -= w.coinCost;
+                                save.unlockedWorlds.push(w.id);
+                                persistSave('Unlocked ' + w.folder);
+                            } else if (save.blocksMined >= w.minedReq) {
+                                save.unlockedWorlds.push(w.id);
+                                persistSave('Unlocked ' + w.folder);
+                            } else {
+                                showToast('Need 🪙' + w.coinCost + ' or ⛏' + w.minedReq + ' mined');
+                                return;
+                            }
+                        }
+                        buildWorld(w.id);
+                        renderWorldCards();
+                    });
+                    grid.appendChild(btn);
+                });
+                updateHUD();
+            }
+
+            function renderAvatarModal() {
+                const body = document.getElementById('avatar-body');
+                body.innerHTML = '';
+                document.getElementById('avatar-coins').textContent = save.coins;
+                const labels = { skin: 'Skin Tone', shirt: 'Shirt Color', pants: 'Pants Color', hat: 'Hat / Cap' };
+                Object.keys(AVATAR_OPTIONS).forEach((cat) => {
+                    const card = document.createElement('div');
+                    card.className = 'glass rounded-2xl p-3 space-y-2';
+                    const title = document.createElement('div');
+                    title.className = 'font-black';
+                    title.textContent = labels[cat];
+                    const row = document.createElement('div');
+                    row.className = 'flex flex-wrap gap-1.5';
+                    card.appendChild(title);
+                    card.appendChild(row);
+
+                    AVATAR_OPTIONS[cat].forEach((opt) => {
+                        const owned = save.avatar.owned.indexOf(opt.id) !== -1;
+                        const eq = save.avatar[cat] === opt.id;
+                        const b = document.createElement('button');
+                        b.className = 'px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1.5 ' +
+                            (eq ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : owned ? 'border-white/20 bg-slate-800' : 'border-amber-400/40 bg-amber-500/10 text-amber-200');
+                        if (opt.color !== null) {
+                            const dot = document.createElement('span');
+                            dot.className = 'w-3 h-3 rounded-full border border-white/40';
+                            dot.style.background = '#' + opt.color.toString(16).padStart(6, '0');
+                            b.appendChild(dot);
+                        }
+                        const txt = document.createElement('span');
+                        txt.textContent = opt.label + ' ' + (eq ? '✓' : owned ? '(Use)' : '🪙' + opt.cost);
+                        b.appendChild(txt);
+
+                        b.addEventListener('click', () => {
+                            if (owned) {
+                                save.avatar[cat] = opt.id;
+                                applyAvatarToRig();
+                                persistSave();
+                                renderAvatarModal();
+                            } else if (save.coins >= opt.cost) {
+                                save.coins -= opt.cost;
+                                save.avatar.owned.push(opt.id);
+                                save.avatar[cat] = opt.id;
+                                applyAvatarToRig();
+                                persistSave('Equipped ' + opt.label);
+                                renderAvatarModal();
+                                updateHUD();
+                            } else {
+                                showToast('Need ' + (opt.cost - save.coins) + ' more coins');
+                            }
+                        });
+                        row.appendChild(b);
+                    });
+                    body.appendChild(card);
+                });
+            }
+
+            /* ------------------------------------------------------------------
+             * 10. Menu, Orientation, Resize & Multi-Touch Bindings
+             * ------------------------------------------------------------------ */
+            function enterPlay() {
+                isPlaying = true;
+                document.getElementById('menu-overlay').classList.add('hidden');
+                ['hud-top', 'crosshair', 'dock-left', 'hud-hotbar', 'dock-right'].forEach((id) => {
+                    document.getElementById(id).classList.remove('hidden');
+                });
+                resizeRenderer();
+                postTwirlly('TWIRLLY_CRAFT_START', { world: getWorld(save.currentWorld).folder });
+            }
+
+            function openMenu() {
+                isPlaying = false;
+                document.getElementById('menu-overlay').classList.remove('hidden');
+                ['hud-top', 'crosshair', 'dock-left', 'hud-hotbar', 'dock-right'].forEach((id) => {
+                    document.getElementById(id).classList.add('hidden');
+                });
+                renderWorldCards();
+            }
+
+            function toggleRotate() {
+                const stage = document.getElementById('stage');
+                stage.classList.toggle('force-landscape');
+                resizeRenderer();
+                showToast(stage.classList.contains('force-landscape') ? 'Rotated 90° Landscape' : 'Normal View');
+            }
+
+            function resizeRenderer() {
+                const stage = document.getElementById('stage');
+                const rotated = stage.classList.contains('force-landscape');
+                const w = Math.max(300, rotated ? window.innerHeight : window.innerWidth);
+                const h = Math.max(220, rotated ? window.innerWidth : window.innerHeight);
+                camera.aspect = w / h;
+                camera.updateProjectionMatrix();
+                renderer.setSize(w, h, false);
+            }
+
+            function bindEvents() {
+                // Canvas drag-to-look (independent pointerId)
+                const wrap = document.getElementById('canvas-wrap');
+                wrap.addEventListener('pointerdown', (e) => {
+                    if (!isPlaying || e.pointerId === pointers.joystickId || pointers.lookId !== null) return;
+                    if (e.button === 2) { placeBlock(); return; }
+                    pointers.lookId = e.pointerId;
+                    pointers.lookX = e.clientX;
+                    pointers.lookY = e.clientY;
+                    if (wrap.setPointerCapture) wrap.setPointerCapture(e.pointerId);
+                });
+                wrap.addEventListener('pointermove', (e) => {
+                    if (!isPlaying || e.pointerId !== pointers.lookId) return;
+                    const d = toStageDelta(e.clientX - pointers.lookX, e.clientY - pointers.lookY);
+                    pointers.lookX = e.clientX;
+                    pointers.lookY = e.clientY;
+                    player.yaw -= d.x * 0.0065;
+                    player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch - d.y * 0.0065));
+                });
+                const endLook = (e) => {
+                    if (e.pointerId === pointers.lookId) {
+                        pointers.lookId = null;
+                        if (wrap.releasePointerCapture) {
+                            try { wrap.releasePointerCapture(e.pointerId); } catch (_) {}
+                        }
+                    }
+                };
+                wrap.addEventListener('pointerup', endLook);
+                wrap.addEventListener('pointercancel', endLook);
+                wrap.addEventListener('contextmenu', (e) => e.preventDefault());
+
+                // Multi-touch Analog Joystick (independent pointerId, rotation-aware)
+                const joyZone = document.getElementById('joystick-zone');
+                const joyBase = document.getElementById('joystick-base');
+                const joyThumb = document.getElementById('joystick-thumb');
+                const MAX_R = 38;
+                const DEAD = 0.14;
+
+                function applyJoystick(cx, cy) {
+                    const d = toStageDelta(cx - pointers.joyOx, cy - pointers.joyOy);
+                    const dist = Math.hypot(d.x, d.y);
+                    const clamped = Math.min(MAX_R, dist);
+                    const ang = Math.atan2(d.y, d.x);
+                    const tx = Math.cos(ang) * clamped;
+                    const ty = Math.sin(ang) * clamped;
+                    joyThumb.style.transform = 'translate(calc(-50% + ' + tx + 'px), calc(-50% + ' + ty + 'px))';
+
+                    const norm = clamped / MAX_R;
+                    if (norm < DEAD) {
+                        inputState.moveX = 0;
+                        inputState.moveY = 0;
+                    } else {
+                        const s = (norm - DEAD) / (1 - DEAD);
+                        inputState.moveX = Math.cos(ang) * s;
+                        inputState.moveY = Math.sin(ang) * s;
+                    }
+                }
+
+                joyZone.addEventListener('pointerdown', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (pointers.joystickId !== null) return;
+                    pointers.joystickId = e.pointerId;
+                    const rect = joyBase.getBoundingClientRect();
+                    pointers.joyOx = rect.left + rect.width / 2;
+                    pointers.joyOy = rect.top + rect.height / 2;
+                    joyThumb.classList.add('is-dragging');
+                    if (joyZone.setPointerCapture) joyZone.setPointerCapture(e.pointerId);
+                    applyJoystick(e.clientX, e.clientY);
+                });
+                joyZone.addEventListener('pointermove', (e) => {
+                    if (e.pointerId !== pointers.joystickId) return;
+                    e.preventDefault();
+                    applyJoystick(e.clientX, e.clientY);
+                });
+                const endJoy = (e) => {
+                    if (e.pointerId !== pointers.joystickId) return;
+                    pointers.joystickId = null;
+                    inputState.moveX = 0;
+                    inputState.moveY = 0;
+                    joyThumb.classList.remove('is-dragging');
+                    joyThumb.style.transform = 'translate(-50%, -50%)';
+                    if (joyZone.releasePointerCapture) {
+                        try { joyZone.releasePointerCapture(e.pointerId); } catch (_) {}
+                    }
+                };
+                joyZone.addEventListener('pointerup', endJoy);
+                joyZone.addEventListener('pointercancel', endJoy);
+
+                // Action buttons (simultaneous multi-touch safe)
+                const btnBreak = document.getElementById('btn-break');
+                const btnPlace = document.getElementById('btn-place');
+                const btnJump = document.getElementById('btn-jump');
+
+                btnBreak.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); breakBlock(); });
+                btnPlace.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); placeBlock(); });
+                btnJump.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); inputState.jump = true; btnJump.classList.add('is-active'); });
+                const endJump = () => { inputState.jump = false; btnJump.classList.remove('is-active'); };
+                btnJump.addEventListener('pointerup', endJump);
+                btnJump.addEventListener('pointercancel', endJump);
+                btnJump.addEventListener('pointerleave', endJump);
+
+                // Desktop keyboard
+                window.addEventListener('keydown', (e) => {
+                    keys[e.code] = true;
+                    if (!isPlaying) return;
+                    if (e.code === 'KeyB') breakBlock();
+                    if (e.code === 'KeyP') placeBlock();
+                    if (e.code === 'KeyV') {
+                        isThirdPerson = !isThirdPerson;
+                        document.getElementById('hud-cam-btn').textContent = isThirdPerson ? '🎥 3rd' : '👁 1st';
+                    }
+                    if (e.code.startsWith('Digit')) {
+                        const n = parseInt(e.code.replace('Digit', ''), 10) - 1;
+                        if (n >= 0 && n < HOTBAR_BLOCKS.length) {
+                            selectedSlot = n;
+                            renderHotbar();
+                        }
+                    }
+                });
+                window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+                // Top bar & Menu buttons
+                document.getElementById('play-btn').addEventListener('click', enterPlay);
+                document.getElementById('hud-menu-btn').addEventListener('click', openMenu);
+                document.getElementById('hud-world-btn').addEventListener('click', openMenu);
+                document.getElementById('hud-rotate-btn').addEventListener('click', toggleRotate);
+                document.getElementById('menu-rotate-btn').addEventListener('click', toggleRotate);
+                document.getElementById('hud-cam-btn').addEventListener('click', () => {
+                    isThirdPerson = !isThirdPerson;
+                    document.getElementById('hud-cam-btn').textContent = isThirdPerson ? '🎥 3rd' : '👁 1st';
+                });
+
+                const openAvatar = () => {
+                    renderAvatarModal();
+                    document.getElementById('avatar-modal').classList.remove('hidden');
+                };
+                document.getElementById('hud-avatar-btn').addEventListener('click', openAvatar);
+                document.getElementById('menu-avatar-btn').addEventListener('click', openAvatar);
+                document.getElementById('close-avatar-btn').addEventListener('click', () => {
+                    document.getElementById('avatar-modal').classList.add('hidden');
+                });
+
+                // JSON Export / Import
+                document.getElementById('export-json-btn').addEventListener('click', () => {
+                    const blob = new Blob([JSON.stringify(save, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'twirllycraft_' + save.currentWorld + '.json';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    showToast('Exported JSON backup');
+                });
+                document.getElementById('import-json-input').addEventListener('change', (e) => {
+                    const file = e.target.files && e.target.files[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                        try {
+                            const parsed = JSON.parse(reader.result);
+                            const def = createDefaultSave();
+                            save = Object.assign({}, def, parsed, {
+                                avatar: Object.assign({}, def.avatar, parsed.avatar || {}),
+                                edits: parsed.edits || {}
+                            });
+                            applyAvatarToRig();
+                            buildWorld(save.currentWorld);
+                            renderWorldCards();
+                            persistSave('Imported JSON backup');
+                        } catch (_) {
+                            showToast('Invalid JSON file');
+                        }
+                    };
+                    reader.readAsText(file);
+                });
+
+                window.addEventListener('resize', resizeRenderer);
+            }
+
+            /* ------------------------------------------------------------------
+             * 11. Animation Loop & Startup
+             * ------------------------------------------------------------------ */
+            let lastTime = performance.now();
+            function animate(now) {
+                requestAnimationFrame(animate);
+                const dt = Math.min(0.05, (now - lastTime) / 1000);
+                lastTime = now;
+
+                if (isPlaying) {
+                    updatePlayer(dt);
+                } else {
+                    // Gentle preview orbit while in menu
+                    const angle = now * 0.00025;
+                    camera.position.set(Math.sin(angle) * 14, 12, Math.cos(angle) * 14);
+                    camera.lookAt(0, 5, 0);
+                }
+                renderer.render(scene, camera);
+            }
+
+            window.addEventListener('load', () => {
+                bindEvents();
+                renderHotbar();
+                applyAvatarToRig();
+                buildWorld(save.currentWorld);
+                renderWorldCards();
+                resizeRenderer();
+                requestAnimationFrame(animate);
+            });
+        })();
+    </script>
+</body>
+</html>
